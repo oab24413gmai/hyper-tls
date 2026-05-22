@@ -136,3 +136,119 @@ fn negotiated_h2<T: std::io::Read + std::io::Write>(s: &native_tls::TlsStream<T>
         .map(|list| list == &b"h2"[..])
         .unwrap_or(false)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyper::rt::{Read, ReadBufCursor, Write};
+    use hyper_util::client::legacy::connect::{Connected, Connection};
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct MockStream;
+
+    impl fmt::Debug for MockStream {
+        fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+            f.write_str("MockStream")
+        }
+    }
+
+    impl Read for MockStream {
+        fn poll_read(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: ReadBufCursor<'_>,
+        ) -> Poll<Result<(), io::Error>> {
+            Poll::Pending
+        }
+    }
+
+    impl Write for MockStream {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            _cx: &mut Context<'_>,
+            _buf: &[u8],
+        ) -> Poll<Result<usize, io::Error>> {
+            Poll::Pending
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), io::Error>> {
+            Poll::Pending
+        }
+
+        fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), io::Error>> {
+            Poll::Pending
+        }
+    }
+
+    impl Connection for MockStream {
+        fn connected(&self) -> Connected {
+            Connected::new()
+        }
+    }
+
+    #[test]
+    fn test_maybe_https_stream_debug_http() {
+        let stream = MaybeHttpsStream::Http(MockStream);
+        assert_eq!(format!("{:?}", stream), "Http(MockStream)");
+    }
+
+    #[test]
+    fn test_maybe_https_stream_connected_http_delegates() {
+        struct ProxiedStream;
+
+        impl fmt::Debug for ProxiedStream {
+            fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("ProxiedStream")
+            }
+        }
+
+        impl Read for ProxiedStream {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                _buf: ReadBufCursor<'_>,
+            ) -> Poll<Result<(), io::Error>> {
+                Poll::Pending
+            }
+        }
+
+        impl Write for ProxiedStream {
+            fn poll_write(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                _buf: &[u8],
+            ) -> Poll<Result<usize, io::Error>> {
+                Poll::Pending
+            }
+
+            fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), io::Error>> {
+                Poll::Pending
+            }
+
+            fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), io::Error>> {
+                Poll::Pending
+            }
+        }
+
+        impl Connection for ProxiedStream {
+            fn connected(&self) -> Connected {
+                Connected::new().proxy(true)
+            }
+        }
+
+        let stream = MaybeHttpsStream::Http(ProxiedStream);
+        assert!(stream.connected().is_proxied());
+    }
+
+    #[test]
+    fn test_connected_default_is_not_proxied() {
+        assert!(!Connected::new().is_proxied());
+    }
+
+    #[test]
+    fn test_maybe_https_stream_from() {
+        let stream: MaybeHttpsStream<MockStream> = MockStream.into();
+        assert!(matches!(stream, MaybeHttpsStream::Http(_)));
+    }
+}
