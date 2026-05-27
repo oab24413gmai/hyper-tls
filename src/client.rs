@@ -198,3 +198,24 @@ impl fmt::Display for ForceHttpsButUriNotHttps {
 }
 
 impl std::error::Error for ForceHttpsButUriNotHttps {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hyper::Uri;
+    use tower_service::Service;
+
+    #[tokio::test]
+    async fn test_https_only_rejects_http() {
+        let tls = native_tls::TlsConnector::new().expect("TLS creation failed");
+        let http = HttpConnector::new();
+        let mut connector = HttpsConnector::from((http, tls.into()));
+        connector.https_only(true);
+
+        let uri = "http://example.com".parse::<Uri>().unwrap();
+        let result = connector.call(uri).await;
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert_eq!(err.to_string(), "https required but URI was not https");
+    }
+}
